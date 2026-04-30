@@ -1,0 +1,80 @@
+workflows:
+  ios-testflight:
+    name: iOS → TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+
+    # ─── Environment ──────────────────────────────────────────────────────────
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+
+      # All secrets below are stored in Codemagic → Teams → Global variables
+      # (or per-app under Environment variables). Never commit real values here.
+      vars:
+        # ✏️  Change this to YOUR reverse-domain bundle ID, e.g. com.johndoe.workregister
+        # Must match the ID registered in App Store Connect.
+        BUNDLE_ID: com.example.workRegister
+
+      groups:
+        # Create a group called "appstore_credentials" in Codemagic and add:
+        #   APP_STORE_CONNECT_ISSUER_ID       (from App Store Connect → Keys)
+        #   APP_STORE_CONNECT_KEY_IDENTIFIER  (from App Store Connect → Keys)
+        #   APP_STORE_CONNECT_PRIVATE_KEY     (the .p8 file contents)
+        #   CERTIFICATE_PRIVATE_KEY          (your iOS Distribution certificate private key, PEM)
+        - appstore_credentials
+
+      ios_signing:
+        distribution_type: app_store   # use "ad_hoc" for direct device install without TestFlight
+        bundle_identifier: com.example.workRegister  # ✏️  same as BUNDLE_ID above
+
+    # ─── Trigger on every push to main ───────────────────────────────────────
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+
+    # ─── Build steps ─────────────────────────────────────────────────────────
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+
+      - name: Flutter analyze
+        script: flutter analyze
+
+      - name: Install CocoaPods
+        script: find . -name "Podfile" -execdir pod install \;
+
+      - name: Build iOS (release)
+        script: |
+          BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" 2>/dev/null || echo 0)
+          flutter build ios --release \
+            --build-name=1.0.0 \
+            --build-number=$((BUILD_NUMBER + 1)) \
+            --no-codesign
+
+      - name: Package IPA
+        script: xcode-project use-profiles
+
+    # ─── Artifacts to save ───────────────────────────────────────────────────
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    # ─── Publish to TestFlight ────────────────────────────────────────────────
+    publishing:
+      email:
+        recipients:
+          - your@email.com   # ✏️  your email — get notified when build finishes
+        notify:
+          success: true
+          failure: true
+      app_store_connect:
+        auth: integration        # uses APP_STORE_CONNECT_* vars from the group above
+        submit_to_testflight: true
+        submit_to_app_store: false
